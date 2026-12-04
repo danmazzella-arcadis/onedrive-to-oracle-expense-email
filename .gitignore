@@ -10,3 +10,4 @@ obj/
 *\obj\*
 ExpenseReceiptSender/bin/
 ExpenseReceiptSender/obj/
+ExpenseReceiptSender/tmp/
