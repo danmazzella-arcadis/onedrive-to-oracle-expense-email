@@ -1,0 +1,12 @@
+bin/
+obj/
+*.user
+*.exe
+*.dll
+*.pdb
+*.log
+*.tmp
+*\bin\*
+*\obj\*
+ExpenseReceiptSender/bin/
+ExpenseReceiptSender/obj/

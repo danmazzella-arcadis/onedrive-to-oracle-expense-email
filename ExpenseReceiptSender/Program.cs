@@ -25,14 +25,8 @@ object? namespaceObject = null;
 
 try
 {
-    if (!Process.GetProcessesByName("OUTLOOK").Any())
-    {
-        var outlookExe = @"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE";
-        if (File.Exists(outlookExe))
-        {
-            Process.Start(new ProcessStartInfo(outlookExe) { Arguments = "/recycle", UseShellExecute = true });
-        }
-    }
+    var outlookProcessCount = Process.GetProcessesByName("OUTLOOK").Length;
+    logger.Info($"Detected {outlookProcessCount} running Outlook process(es); attempting to attach to the existing session.");
 
     var outlookType = Type.GetTypeFromProgID("Outlook.Application", throwOnError: true);
     if (outlookType is null)
@@ -41,15 +35,39 @@ try
         return 1;
     }
 
-    for (var attempt = 1; attempt <= 10 && outlook is null; attempt++)
+    try
     {
-        try
+        outlook = GetActiveOutlookObject();
+        logger.Info("Attached to the existing Outlook COM session.");
+    }
+    catch (COMException ex)
+    {
+        logger.Warn($"Existing Outlook COM session was not available. HRESULT=0x{ex.HResult:X8}: {ex.Message}");
+
+        if (outlookProcessCount > 0)
         {
-            outlook = Activator.CreateInstance(outlookType);
+            logger.Error("Outlook is running, but the automation could not attach. It will not create another Outlook instance.");
+            return 1;
         }
-        catch (COMException) when (attempt < 10)
+
+        var outlookExe = @"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE";
+        if (File.Exists(outlookExe))
         {
-            Thread.Sleep(TimeSpan.FromSeconds(2));
+            logger.Info("Starting Outlook because no Outlook process is running.");
+            Process.Start(new ProcessStartInfo(outlookExe) { Arguments = "/recycle", UseShellExecute = true });
+        }
+
+        for (var attempt = 1; attempt <= 10 && outlook is null; attempt++)
+        {
+            try
+            {
+                outlook = Activator.CreateInstance(outlookType);
+            }
+            catch (COMException) when (attempt < 10)
+            {
+                logger.Warn($"Outlook COM connection attempt {attempt} failed; retrying.");
+                Thread.Sleep(TimeSpan.FromSeconds(2));
+            }
         }
     }
 
@@ -90,8 +108,12 @@ try
 
     var subject = $"Expense sent {DateTime.Now:yyyy-MM-dd HH:mm}";
 
-    foreach (var file in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.TopDirectoryOnly))
+    var files = Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.TopDirectoryOnly).ToArray();
+    logger.Info($"Found {files.Length} file(s) in the expense directory.");
+
+    foreach (var file in files)
     {
+        logger.Info($"Sending file: {Path.GetFileName(file)}");
         object? mail = null;
         try
         {
@@ -105,7 +127,6 @@ try
 
             var destination = ExpenseFileOperations.GetUniqueDestination(sentDirectory, Path.GetFileName(file));
             ExpenseFileOperations.MoveAfterSuccessfulSend(file, sentDirectory);
-            var destination = ExpenseFileOperations.GetUniqueDestination(sentDirectory, Path.GetFileName(file));
             logger.Info($"SENT and MOVED: {Path.GetFileName(file)} -> {destination}");
         }
         catch (Exception ex)
@@ -142,31 +163,34 @@ finally
     GC.WaitForPendingFinalizers();
 }
 
-static string GetUniqueDestination(string directory, string fileName)
-{
-    var destination = Path.Combine(directory, fileName);
-    if (!File.Exists(destination))
-    {
-        return destination;
-    }
-
-    var baseName = Path.GetFileNameWithoutExtension(fileName);
-    var extension = Path.GetExtension(fileName);
-    for (var counter = 1; ; counter++)
-    {
-        destination = Path.Combine(directory, $"{baseName} ({counter}){extension}");
-        if (!File.Exists(destination))
-        {
-            return destination;
-        }
-    }
-}
-
 static void ReleaseCom(object? comObject)
 {
     if (comObject is not null && Marshal.IsComObject(comObject))
     {
         Marshal.ReleaseComObject(comObject);
     }
+}
+
+[DllImport("ole32.dll", PreserveSig = true)]
+static extern int CLSIDFromProgID([MarshalAs(UnmanagedType.LPWStr)] string progId, out Guid clsid);
+
+[DllImport("oleaut32.dll", PreserveSig = true)]
+static extern int GetActiveObject(ref Guid clsid, IntPtr reserved, out IntPtr punk);
+
+static object GetActiveOutlookObject()
+{
+    var clsidResult = CLSIDFromProgID("Outlook.Application", out var outlookClsid);
+    if (clsidResult != 0)
+    {
+        throw new COMException("Could not resolve the Outlook.Application CLSID.", clsidResult);
+    }
+
+    var result = GetActiveObject(ref outlookClsid, IntPtr.Zero, out var unknown);
+    if (result != 0 || unknown == IntPtr.Zero)
+    {
+        throw new COMException("Outlook.Application is not registered as a running COM object.", result);
+    }
+
+    return Marshal.GetObjectForIUnknown(unknown);
 }
 
