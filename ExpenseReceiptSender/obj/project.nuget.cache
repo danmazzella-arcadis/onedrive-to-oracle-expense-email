@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "dgSpecHash": "jcq1igP9JEg=",
+  "success": false,
+  "projectFilePath": "C:\\Users\\DMazzella\\src\\onedeive-to-oracle\\ExpenseReceiptSender\\ExpenseReceiptSender.csproj",
+  "expectedPackageFiles": [],
+  "logs": [
+    {
+      "code": "NU1100",
+      "level": "Error",
+      "message": "Unable to resolve 'Microsoft.NET.ILLink.Tasks (>= 8.0.34)' for 'net8.0'.",
+      "libraryId": "Microsoft.NET.ILLink.Tasks",
+      "targetGraphs": [
+        "net8.0"
+      ]
+    },
+    {
+      "code": "NU1100",
+      "level": "Error",
+      "message": "Unable to resolve 'Microsoft.NET.ILLink.Tasks (>= 8.0.34)' for 'net8.0/win-x64'.",
+      "libraryId": "Microsoft.NET.ILLink.Tasks",
+      "targetGraphs": [
+        "net8.0/win-x64"
+      ]
+    }
+  ]
+}
