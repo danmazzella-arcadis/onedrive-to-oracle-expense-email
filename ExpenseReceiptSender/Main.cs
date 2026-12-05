@@ -144,17 +144,23 @@ public sealed class MainForm : Form
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 10, ColumnCount = 2 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (var row = 0; row < 8; row++)
+        {
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        }
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         layout.Controls.Add(CreateLabel("Source folder"), 0, 0);
-        layout.Controls.Add(CreatePathRow(_sourceText), 1, 0);
+        layout.Controls.Add(CreateFieldRow(_sourceText), 1, 0);
         layout.Controls.Add(CreateLabel("Sent folder"), 0, 1);
-        layout.Controls.Add(CreatePathRow(_sentText), 1, 1);
+        layout.Controls.Add(CreateFieldRow(_sentText), 1, 1);
         layout.Controls.Add(CreateLabel("Log file"), 0, 2);
-        layout.Controls.Add(CreatePathRow(_logText), 1, 2);
+        layout.Controls.Add(CreateFieldRow(_logText), 1, 2);
         layout.Controls.Add(CreateLabel("Sender"), 0, 3);
-        layout.Controls.Add(_senderText, 1, 3);
+        layout.Controls.Add(CreateFieldRow(_senderText), 1, 3);
         layout.Controls.Add(CreateLabel("Recipient"), 0, 4);
-        layout.Controls.Add(_recipientText, 1, 4);
+        layout.Controls.Add(CreateFieldRow(_recipientText), 1, 4);
         layout.Controls.Add(CreateLabel("Scan interval"), 0, 5);
 
         _interval.Minimum = 3600;
@@ -163,11 +169,17 @@ public sealed class MainForm : Form
         _interval.Enabled = false;
         _interval.Width = 90;
         _interval.DecimalPlaces = 0;
-        var intervalRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight };
+        var intervalRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 4, 0, 0) };
         intervalRow.Controls.Add(_interval);
         intervalRow.Controls.Add(new Label { Text = "hourly", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         layout.Controls.Add(intervalRow, 1, 5);
 
+        _monitor.Dock = DockStyle.Fill;
+        _monitor.TextAlign = ContentAlignment.MiddleLeft;
+        _monitor.Margin = new Padding(0, 6, 0, 0);
+        _startMinimized.Dock = DockStyle.Fill;
+        _startMinimized.TextAlign = ContentAlignment.MiddleLeft;
+        _startMinimized.Margin = new Padding(0, 6, 0, 0);
         layout.Controls.Add(_monitor, 1, 6);
         layout.Controls.Add(_startMinimized, 1, 7);
 
@@ -250,12 +262,13 @@ public sealed class MainForm : Form
 
     private static Label CreateLabel(string text) => new() { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
 
-    private static Panel CreatePathRow(TextBox textBox)
+    private static Panel CreateFieldRow(TextBox textBox)
     {
         textBox.Dock = DockStyle.Fill;
         var panel = new Panel { Dock = DockStyle.Fill };
         panel.Controls.Add(textBox);
         textBox.SetBounds(0, 4, 250, 27);
+        textBox.Height = 27;
         textBox.Width = 260;
         textBox.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
         return panel;
