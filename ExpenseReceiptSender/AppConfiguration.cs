@@ -9,8 +9,8 @@ public sealed class AppConfiguration
     public string LogFile { get; set; } = @"C:\Users\DMazzella\OneDrive - ARCADIS\expenses\sent\expense-send.log";
     public string SenderAddress { get; set; } = "dan.mazzella@arcadis.com";
     public string RecipientAddress { get; set; } = "expense.receipt@arcadis.com";
-    public int ScanIntervalSeconds { get; set; } = 60;
-    public bool StartMinimized { get; set; } = true;
+    public int ScanIntervalSeconds { get; set; } = 3600;
+    public bool StartMinimized { get; set; } = false;
     public bool AutoMonitor { get; set; } = true;
 
     private static string ConfigurationFile

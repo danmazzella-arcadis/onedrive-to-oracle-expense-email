@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Drawing.Imaging;
+using System.IO;
 
 namespace ExpenseReceiptSender;
 
@@ -39,6 +41,7 @@ public sealed class MainForm : Form
     private readonly RichTextBox _activity = new();
     private readonly Button _sendNow = new();
     private readonly Button _save = new();
+    private readonly Button _minimizeToTray = new();
     private bool _allowClose;
 
     public MainForm()
@@ -50,15 +53,16 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(245, 248, 251);
         Font = new Font("Segoe UI", 9F);
+        Icon = LoadApplicationIcon();
 
-        _scanTimer = new System.Windows.Forms.Timer { Interval = Math.Max(10, _configuration.ScanIntervalSeconds) * 1000 };
+        _scanTimer = new System.Windows.Forms.Timer { Interval = 3600 * 1000 };
         _scanTimer.Tick += async (_, _) =>
         {
             if (_monitor.Checked) await RunScanAsync();
         };
 
         _trayMenu = new ContextMenuStrip();
-        _trayMenu.Items.Add("Open", null, (_, _) => RestoreWindow());
+        _trayMenu.Items.Add("Show configuration", null, (_, _) => RestoreWindow());
         _trayMenu.Items.Add("Send pending files now", null, async (_, _) => await RunScanAsync());
         _pauseMenuItem = new ToolStripMenuItem("Pause monitoring", null, (_, _) => ToggleMonitoringFromTray());
         _trayMenu.Items.Add(_pauseMenuItem);
@@ -68,7 +72,7 @@ public sealed class MainForm : Form
         _trayIcon = new NotifyIcon
         {
             Text = "Expense Receipt Sender",
-            Icon = SystemIcons.Application,
+            Icon = LoadApplicationIcon(),
             ContextMenuStrip = _trayMenu,
             Visible = true
         };
@@ -89,8 +93,8 @@ public sealed class MainForm : Form
             }
         };
 
-        if (_configuration.StartMinimized) BeginInvoke(() => HideToTray());
-        else WindowState = FormWindowState.Normal;
+        WindowState = FormWindowState.Normal;
+        Show();
 
         _scanTimer.Start();
     }
@@ -153,13 +157,15 @@ public sealed class MainForm : Form
         layout.Controls.Add(_recipientText, 1, 4);
         layout.Controls.Add(CreateLabel("Scan interval"), 0, 5);
 
-        _interval.Minimum = 10;
+        _interval.Minimum = 3600;
         _interval.Maximum = 3600;
+        _interval.Value = 3600;
+        _interval.Enabled = false;
         _interval.Width = 90;
         _interval.DecimalPlaces = 0;
         var intervalRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight };
         intervalRow.Controls.Add(_interval);
-        intervalRow.Controls.Add(new Label { Text = "seconds", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
+        intervalRow.Controls.Add(new Label { Text = "hourly", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         layout.Controls.Add(intervalRow, 1, 5);
 
         layout.Controls.Add(_monitor, 1, 6);
@@ -181,9 +187,18 @@ public sealed class MainForm : Form
         _save.Width = 130;
         _save.Click += (_, _) => SaveConfiguration();
 
+        _minimizeToTray.Text = "Minimize to Tray";
+        _minimizeToTray.BackColor = Color.FromArgb(238, 242, 247);
+        _minimizeToTray.ForeColor = Color.FromArgb(42, 74, 118);
+        _minimizeToTray.FlatStyle = FlatStyle.Flat;
+        _minimizeToTray.Height = 38;
+        _minimizeToTray.Width = 150;
+        _minimizeToTray.Click += (_, _) => HideToTray();
+
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 0) };
         actions.Controls.Add(_sendNow);
         actions.Controls.Add(_save);
+        actions.Controls.Add(_minimizeToTray);
         layout.Controls.Add(actions, 1, 8);
 
         box.Controls.Add(layout);
@@ -253,7 +268,8 @@ public sealed class MainForm : Form
         _logText.Text = _configuration.LogFile;
         _senderText.Text = _configuration.SenderAddress;
         _recipientText.Text = _configuration.RecipientAddress;
-        _interval.Value = Math.Clamp(_configuration.ScanIntervalSeconds, 10, 3600);
+        _interval.Value = 3600;
+        _configuration.ScanIntervalSeconds = 3600;
         _startMinimized.Checked = _configuration.StartMinimized;
         _startMinimized.Text = "Start minimized to system tray";
         _monitor.Checked = _configuration.AutoMonitor;
@@ -268,14 +284,14 @@ public sealed class MainForm : Form
         _configuration.LogFile = _logText.Text.Trim();
         _configuration.SenderAddress = _senderText.Text.Trim();
         _configuration.RecipientAddress = _recipientText.Text.Trim();
-        _configuration.ScanIntervalSeconds = (int)_interval.Value;
+        _configuration.ScanIntervalSeconds = 3600;
         _configuration.StartMinimized = _startMinimized.Checked;
         _configuration.AutoMonitor = _monitor.Checked;
 
         try
         {
             _configuration.Save();
-            _scanTimer.Interval = (int)_interval.Value * 1000;
+            _scanTimer.Interval = 3600 * 1000;
             AddActivity("Settings saved.");
             _trayIcon.ShowBalloonTip(1500, "Settings saved", "The new configuration is now active.", ToolTipIcon.Info);
         }
@@ -357,26 +373,6 @@ public sealed class MainForm : Form
         Close();
     }
 
-    private void ToggleMonitoring()
-    {
-        _monitor.Checked = !_monitor.Checked;
-        _pauseMenuItem.Text = _monitor.Checked ? "Pause monitoring" : "Resume monitoring";
-        if (_monitor.Checked) _scanTimer.Start();
-        else _scanTimer.Stop();
-        SaveConfiguration();
-    }
-
-    private void ToggleMonitoringFromTray()
-    {
-        _monitor.Checked = !_monitor.Checked;
-        SaveConfiguration();
-        _trayIcon.ShowBalloonTip(
-            1500,
-            "Expense Receipt Sender",
-            _monitor.Checked ? "Monitoring resumed." : "Monitoring paused.",
-            ToolTipIcon.Info);
-    }
-
     private void UpdateMonitoringState()
     {
         _status.Text = _monitor.Checked ? "●  Monitoring is active" : "●  Monitoring is paused";
@@ -385,6 +381,19 @@ public sealed class MainForm : Form
         _trayIcon.Text = _monitor.Checked
             ? "Expense Receipt Sender — Monitoring"
             : "Expense Receipt Sender — Paused";
+    }
+
+    private void ToggleMonitoringFromTray()
+    {
+        _monitor.Checked = !_monitor.Checked;
+        if (_monitor.Checked) _scanTimer.Start();
+        else _scanTimer.Stop();
+        SaveConfiguration();
+        _trayIcon.ShowBalloonTip(
+            1500,
+            "Expense Receipt Sender",
+            _monitor.Checked ? "Monitoring resumed." : "Monitoring paused.",
+            ToolTipIcon.Info);
     }
 
     protected override void Dispose(bool disposing)
@@ -396,5 +405,13 @@ public sealed class MainForm : Form
             _trayMenu.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private static Icon LoadApplicationIcon()
+    {
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+        return File.Exists(iconPath)
+            ? new Icon(iconPath)
+            : Icon.ExtractAssociatedIcon(Application.ExecutablePath)!;
     }
 }

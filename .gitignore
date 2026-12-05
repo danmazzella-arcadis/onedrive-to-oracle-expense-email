@@ -14,3 +14,4 @@ ExpenseReceiptSender/obj/
 ExpenseReceiptSender/tmp/
 ExpenseReceiptSender.Tests/bin/
 ExpenseReceiptSender.Tests/obj/
+.fake
