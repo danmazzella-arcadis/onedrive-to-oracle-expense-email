@@ -1,3 +1,4 @@
+.history/
 bin/
 obj/
 *.user
@@ -11,5 +12,5 @@ obj/
 ExpenseReceiptSender/bin/
 ExpenseReceiptSender/obj/
 ExpenseReceiptSender/tmp/
-ExpenseReceiptSender.Tests/tmp/
-ExpenseReceiptSender.Tests/tmp2/
+ExpenseReceiptSender.Tests/bin/
+ExpenseReceiptSender.Tests/obj/
