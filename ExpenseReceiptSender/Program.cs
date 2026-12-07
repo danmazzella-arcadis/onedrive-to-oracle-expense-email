@@ -2,11 +2,15 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using ExpenseReceiptSender;
 
-const string sourceDirectory = @"C:\Users\DMazzella\OneDrive - ARCADIS\expenses";
-const string sentDirectory = @"C:\Users\DMazzella\OneDrive - ARCADIS\expenses\sent";
-const string logFile = @"C:\Users\DMazzella\OneDrive - ARCADIS\expenses\sent\expense-send.log";
-const string senderAddress = "dan.mazzella@arcadis.com";
-const string recipientAddress = "expense.receipt@arcadis.com";
+var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+var oneDrive = Environment.GetEnvironmentVariable("OneDriveCommercial")
+    ?? Environment.GetEnvironmentVariable("OneDrive")
+    ?? Path.Combine(userProfile, "OneDrive");
+var sourceDirectory = Path.Combine(oneDrive, "expenses");
+var sentDirectory = Path.Combine(sourceDirectory, "sent");
+var logFile = Path.Combine(sentDirectory, "expense-send.log");
+var senderAddress = Environment.GetEnvironmentVariable("UPN")?.Trim() ?? string.Empty;
+const string recipientAddress = "";
 
 Directory.CreateDirectory(sourceDirectory);
 Directory.CreateDirectory(sentDirectory);

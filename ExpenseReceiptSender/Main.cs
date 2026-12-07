@@ -25,6 +25,7 @@ public sealed class MainForm : Form
 {
     private readonly AppConfiguration _configuration;
     private readonly System.Windows.Forms.Timer _scanTimer;
+    private readonly System.Windows.Forms.Timer _countdownTimer;
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
     private ToolStripMenuItem _pauseMenuItem = null!;
@@ -38,10 +39,13 @@ public sealed class MainForm : Form
     private readonly CheckBox _monitor = new() { Text = "Monitor folder automatically", Checked = true, AutoSize = true };
     private readonly Label _status = new();
     private readonly Label _lastScan = new();
+    private readonly Label _pendingCount = new();
+    private readonly Label _nextScan = new();
     private readonly RichTextBox _activity = new();
     private readonly Button _sendNow = new();
     private readonly Button _save = new();
     private readonly Button _minimizeToTray = new();
+    private DateTime _nextScanAt;
     private bool _allowClose;
 
     public MainForm()
@@ -55,11 +59,14 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 9F);
         Icon = LoadApplicationIcon();
 
-        _scanTimer = new System.Windows.Forms.Timer { Interval = 3600 * 1000 };
+        _scanTimer = new System.Windows.Forms.Timer { Interval = _configuration.ScanIntervalSeconds * 1000 };
         _scanTimer.Tick += async (_, _) =>
         {
             if (_monitor.Checked) await RunScanAsync();
         };
+
+        _countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _countdownTimer.Tick += (_, _) => UpdateCountdown();
 
         _trayMenu = new ContextMenuStrip();
         _trayMenu.Items.Add("Show configuration", null, (_, _) => RestoreWindow());
@@ -96,7 +103,15 @@ public sealed class MainForm : Form
         WindowState = FormWindowState.Normal;
         Show();
 
+        if (_configuration.StartMinimized)
+        {
+            HideToTray(showNotification: false);
+        }
+
+        _countdownTimer.Start();
         _scanTimer.Start();
+        UpdatePendingCount();
+        UpdateCountdown();
     }
 
     private void BuildInterface()
@@ -152,26 +167,26 @@ public sealed class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         layout.Controls.Add(CreateLabel("Source folder"), 0, 0);
-        layout.Controls.Add(CreateFieldRow(_sourceText), 1, 0);
+        layout.Controls.Add(CreateFieldRow(_sourceText, () => OpenFolder(_sourceText.Text, "incoming folder")), 1, 0);
         layout.Controls.Add(CreateLabel("Sent folder"), 0, 1);
-        layout.Controls.Add(CreateFieldRow(_sentText), 1, 1);
+        layout.Controls.Add(CreateFieldRow(_sentText, () => OpenFolder(_sentText.Text, "sent folder")), 1, 1);
         layout.Controls.Add(CreateLabel("Log file"), 0, 2);
-        layout.Controls.Add(CreateFieldRow(_logText), 1, 2);
+        layout.Controls.Add(CreateFieldRow(_logText, OpenLogLocation), 1, 2);
         layout.Controls.Add(CreateLabel("Sender"), 0, 3);
         layout.Controls.Add(CreateFieldRow(_senderText), 1, 3);
         layout.Controls.Add(CreateLabel("Recipient"), 0, 4);
         layout.Controls.Add(CreateFieldRow(_recipientText), 1, 4);
         layout.Controls.Add(CreateLabel("Scan interval"), 0, 5);
 
-        _interval.Minimum = 3600;
-        _interval.Maximum = 3600;
-        _interval.Value = 3600;
-        _interval.Enabled = false;
+        _interval.Minimum = 1;
+        _interval.Maximum = 1440;
+        _interval.Value = 60;
+        _interval.Enabled = true;
         _interval.Width = 90;
         _interval.DecimalPlaces = 0;
         var intervalRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 4, 0, 0) };
         intervalRow.Controls.Add(_interval);
-        intervalRow.Controls.Add(new Label { Text = "hourly", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
+        intervalRow.Controls.Add(new Label { Text = "minutes", AutoSize = true, Margin = new Padding(6, 6, 0, 0) });
         layout.Controls.Add(intervalRow, 1, 5);
 
         _monitor.Dock = DockStyle.Fill;
@@ -226,18 +241,38 @@ public sealed class MainForm : Form
             Padding = new Padding(12, 10, 12, 12)
         };
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var statusCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(228, 238, 230) };
-        _status.Text = "●  Monitoring is active";
-        _status.ForeColor = Color.FromArgb(45, 115, 70);
+        var statusCard = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(228, 238, 230),
+            Padding = new Padding(16, 10, 16, 10)
+        };
+
+        _status.Dock = DockStyle.Top;
+        _status.Height = 34;
         _status.Font = new Font("Segoe UI Semibold", 11F);
-        _status.Dock = DockStyle.Fill;
-        _status.TextAlign = ContentAlignment.MiddleCenter;
+        _status.ForeColor = Color.FromArgb(45, 115, 70);
+        _status.TextAlign = ContentAlignment.MiddleLeft;
+
+        _pendingCount.Dock = DockStyle.Left;
+        _pendingCount.Width = 150;
+        _pendingCount.Font = new Font("Segoe UI Semibold", 18F);
+        _pendingCount.ForeColor = Color.FromArgb(42, 74, 118);
+        _pendingCount.TextAlign = ContentAlignment.MiddleLeft;
+
+        _nextScan.Dock = DockStyle.Right;
+        _nextScan.Width = 150;
+        _nextScan.Font = new Font("Segoe UI", 9F);
+        _nextScan.ForeColor = Color.FromArgb(91, 103, 116);
+        _nextScan.TextAlign = ContentAlignment.MiddleRight;
+
+        statusCard.Controls.Add(_pendingCount);
+        statusCard.Controls.Add(_nextScan);
         statusCard.Controls.Add(_status);
 
         _lastScan.Text = "Last scan: waiting";
@@ -245,32 +280,90 @@ public sealed class MainForm : Form
         _lastScan.Dock = DockStyle.Fill;
         _lastScan.TextAlign = ContentAlignment.MiddleLeft;
 
-        var info = new Label { Text = "Recent activity", Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold", 9F), TextAlign = ContentAlignment.BottomLeft };
         _activity.ReadOnly = true;
         _activity.BorderStyle = BorderStyle.None;
         _activity.BackColor = Color.White;
         _activity.Dock = DockStyle.Fill;
-        _activity.AppendText("Ready. Files will appear here after a scan.");
+        _activity.Font = new Font("Consolas", 8.5F);
+        _activity.AppendText("Ready. Automated activity will appear here.");
 
+        var activityContainer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            RowCount = 2,
+            BackColor = Color.White,
+            Padding = new Padding(10)
+        };
+        activityContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        activityContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var activityHeader = new Label
+        {
+            Text = "RECENT ACTIVITY",
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI Semibold", 8.5F),
+            ForeColor = Color.FromArgb(91, 103, 116),
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+
+        activityContainer.Controls.Add(activityHeader, 0, 0);
+        activityContainer.Controls.Add(_activity, 0, 1);
         layout.Controls.Add(statusCard, 0, 0);
         layout.Controls.Add(_lastScan, 0, 1);
-        layout.Controls.Add(info, 0, 2);
-        layout.Controls.Add(_activity, 0, 3);
+        layout.Controls.Add(activityContainer, 0, 2);
         box.Controls.Add(layout);
         return box;
     }
 
     private static Label CreateLabel(string text) => new() { Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
 
-    private static Panel CreateFieldRow(TextBox textBox)
+    private static Panel CreateFieldRow(TextBox textBox, Action? iconAction = null)
     {
         textBox.Dock = DockStyle.Fill;
-        var panel = new Panel { Dock = DockStyle.Fill };
-        panel.Controls.Add(textBox);
-        textBox.SetBounds(0, 4, 250, 27);
-        textBox.Height = 27;
-        textBox.Width = 260;
-        textBox.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+        textBox.Margin = new Padding(0);
+
+        var panel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 4, 0, 4)
+        };
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = iconAction is null ? 1 : 2,
+            RowCount = 1,
+            Margin = new Padding(0)
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        if (iconAction is not null)
+        {
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
+
+            var iconButton = new Button
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(4, 0, 0, 0),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(238, 242, 247),
+                ForeColor = Color.FromArgb(42, 74, 118),
+                Text = "📂",
+                Font = new Font("Segoe UI Symbol", 10F),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Cursor = Cursors.Hand,
+                TabStop = false
+            };
+            iconButton.Click += (_, _) => iconAction();
+            layout.Controls.Add(textBox, 0, 0);
+            layout.Controls.Add(iconButton, 1, 0);
+        }
+        else
+        {
+            layout.Controls.Add(textBox, 0, 0);
+        }
+
+        panel.Controls.Add(layout);
         return panel;
     }
 
@@ -281,13 +374,17 @@ public sealed class MainForm : Form
         _logText.Text = _configuration.LogFile;
         _senderText.Text = _configuration.SenderAddress;
         _recipientText.Text = _configuration.RecipientAddress;
-        _interval.Value = 3600;
-        _configuration.ScanIntervalSeconds = 3600;
+        var configuredMinutes = Math.Clamp(_configuration.ScanIntervalSeconds / 60, 1, 1440);
+        _interval.Value = configuredMinutes;
+        _configuration.ScanIntervalSeconds = configuredMinutes * 60;
+        _scanTimer.Interval = _configuration.ScanIntervalSeconds * 1000;
+        _nextScanAt = DateTime.Now.AddSeconds(_configuration.ScanIntervalSeconds);
         _startMinimized.Checked = _configuration.StartMinimized;
         _startMinimized.Text = "Start minimized to system tray";
         _monitor.Checked = _configuration.AutoMonitor;
         _monitor.CheckedChanged += (_, _) => UpdateMonitoringState();
         UpdateMonitoringState();
+        UpdatePendingCount();
     }
 
     private void SaveConfiguration()
@@ -297,16 +394,24 @@ public sealed class MainForm : Form
         _configuration.LogFile = _logText.Text.Trim();
         _configuration.SenderAddress = _senderText.Text.Trim();
         _configuration.RecipientAddress = _recipientText.Text.Trim();
-        _configuration.ScanIntervalSeconds = 3600;
+        _configuration.ScanIntervalSeconds = (int)_interval.Value * 60;
         _configuration.StartMinimized = _startMinimized.Checked;
         _configuration.AutoMonitor = _monitor.Checked;
 
         try
         {
             _configuration.Save();
-            _scanTimer.Interval = 3600 * 1000;
+            _scanTimer.Interval = _configuration.ScanIntervalSeconds * 1000;
+            _nextScanAt = DateTime.Now.AddSeconds(_configuration.ScanIntervalSeconds);
             AddActivity("Settings saved.");
             _trayIcon.ShowBalloonTip(1500, "Settings saved", "The new configuration is now active.", ToolTipIcon.Info);
+
+            if (_configuration.AutoMonitor)
+            {
+                _scanTimer.Stop();
+                _scanTimer.Start();
+                _ = RunScanAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -316,7 +421,7 @@ public sealed class MainForm : Form
 
     private async Task RunScanAsync()
     {
-        if (_sendNow.Enabled == false) return;
+        if (!_sendNow.Enabled) return;
         _sendNow.Enabled = false;
         _status.Text = "●  Checking for new files";
         _status.ForeColor = Color.FromArgb(157, 115, 31);
@@ -331,7 +436,14 @@ public sealed class MainForm : Form
         _status.Text = _monitor.Checked ? "●  Monitoring is active" : "●  Monitoring is paused";
         _status.ForeColor = _monitor.Checked ? Color.FromArgb(45, 115, 70) : Color.FromArgb(157, 115, 31);
         _lastScan.Text = $"Last scan: {DateTime.Now:MMM d, yyyy h:mm tt}";
+        UpdatePendingCount();
+        _nextScanAt = DateTime.Now.AddSeconds(_configuration.ScanIntervalSeconds);
         AddActivity(result);
+
+        if (result.Contains("SENT and MOVED:", StringComparison.Ordinal))
+        {
+            _trayIcon.ShowBalloonTip(2000, "Receipt sent", "One or more expense receipts were delivered.", ToolTipIcon.Info);
+        }
     }
 
     private void SaveConfigurationForScan()
@@ -341,7 +453,7 @@ public sealed class MainForm : Form
         _configuration.LogFile = _logText.Text.Trim();
         _configuration.SenderAddress = _senderText.Text.Trim();
         _configuration.RecipientAddress = _recipientText.Text.Trim();
-        _configuration.ScanIntervalSeconds = (int)_interval.Value;
+        _configuration.ScanIntervalSeconds = (int)_interval.Value * 60;
         _configuration.StartMinimized = _startMinimized.Checked;
         _configuration.AutoMonitor = _monitor.Checked;
     }
@@ -409,11 +521,44 @@ public sealed class MainForm : Form
             ToolTipIcon.Info);
     }
 
+    private void UpdatePendingCount()
+    {
+        try
+        {
+            var count = Directory.Exists(_configuration.SourceDirectory)
+                ? Directory.EnumerateFiles(_configuration.SourceDirectory, "*", SearchOption.TopDirectoryOnly).Count()
+                : 0;
+            _pendingCount.Text = $"{count} pending";
+        }
+        catch
+        {
+            _pendingCount.Text = "Queue unavailable";
+        }
+
+        _nextScanAt = DateTime.Now.AddSeconds(_configuration.ScanIntervalSeconds);
+    }
+
+    private void UpdateCountdown()
+    {
+        var remaining = _nextScanAt - DateTime.Now;
+        if (remaining.TotalSeconds <= 0)
+        {
+            _nextScan.Text = "Scan now";
+            _nextScan.ForeColor = Color.FromArgb(42, 74, 118);
+        }
+        else
+        {
+            _nextScan.Text = $"{remaining.Hours}h {remaining.Minutes}m {remaining.Seconds}s";
+            _nextScan.ForeColor = Color.FromArgb(91, 103, 116);
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _scanTimer.Dispose();
+            _countdownTimer.Dispose();
             _trayIcon.Dispose();
             _trayMenu.Dispose();
         }
@@ -426,5 +571,48 @@ public sealed class MainForm : Form
         return File.Exists(iconPath)
             ? new Icon(iconPath)
             : Icon.ExtractAssociatedIcon(Application.ExecutablePath)!;
+    }
+
+    private void OpenFolder(string path, string folderName)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                System.Diagnostics.Process.Start(explorer, path);
+                AddActivity($"Opened {folderName}.");
+            }
+            else
+            {
+                MessageBox.Show($"The {folderName} does not exist.", "Folder not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error opening {folderName}: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void OpenLogLocation()
+    {
+        try
+        {
+            var logFilePath = _logText.Text.Trim();
+            if (File.Exists(logFilePath))
+            {
+                var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                System.Diagnostics.Process.Start(explorer, $"/select,\"{logFilePath}\"");
+                AddActivity("Opened log file location.");
+            }
+            else
+            {
+                MessageBox.Show("Log file does not exist.", "File not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Error opening log file location: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 }
