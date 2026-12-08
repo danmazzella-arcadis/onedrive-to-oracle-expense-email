@@ -238,3 +238,6 @@ Before processing production receipts:
 5. Confirm the file moved to the sent folder.
 6. Review the activity panel and log file.
 7. Change to the production recipient after the test succeeds.
+
+# Improvement prompt
+Look at the application GUI and architecture first. Then innovate: think about the user experience and think outside the box. Make bold choices that improves the user experience or the look and feel that will make the end user delighted. Use any tool at your disposal or ask me to include a new tool or architecture update. You must ship a change.
