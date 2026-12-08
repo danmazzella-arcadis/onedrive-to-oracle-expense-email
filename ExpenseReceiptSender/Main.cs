@@ -28,7 +28,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _countdownTimer;
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
-    private ToolStripMenuItem _pauseMenuItem = null!;
+    private readonly ToolStripMenuItem _pauseMenuItem;
     private readonly TextBox _sourceText = new();
     private readonly TextBox _sentText = new();
     private readonly TextBox _logText = new();
@@ -42,6 +42,8 @@ public sealed class MainForm : Form
     private readonly Label _pendingCount = new();
     private readonly Label _nextScan = new();
     private readonly RichTextBox _activity = new();
+    private readonly ListView _pendingFiles = new();
+    private readonly Label _headerStatus = new();
     private readonly Button _sendNow = new();
     private readonly Button _save = new();
     private readonly Button _minimizeToTray = new();
@@ -52,10 +54,10 @@ public sealed class MainForm : Form
     {
         _configuration = AppConfiguration.Load();
         Text = "Expense Receipt Sender";
-        ClientSize = new Size(860, 620);
-        MinimumSize = new Size(760, 560);
+        ClientSize = new Size(980, 680);
+        MinimumSize = new Size(860, 620);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(245, 248, 251);
+        BackColor = Color.FromArgb(246, 248, 252);
         Font = new Font("Segoe UI", 9F);
         Icon = LoadApplicationIcon();
 
@@ -116,11 +118,41 @@ public sealed class MainForm : Form
 
     private void BuildInterface()
     {
-        var header = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Color.FromArgb(42, 74, 118) };
-        var title = new Label { Text = "Expense Receipt Sender", Font = new Font("Segoe UI Semibold", 18F), ForeColor = Color.White, Location = new Point(28, 17), AutoSize = true };
-        var subtitle = new Label { Text = "Automatic OneDrive to Oracle receipt delivery", Font = new Font("Segoe UI", 9F), ForeColor = Color.FromArgb(205, 218, 235), Location = new Point(30, 55), AutoSize = true };
+        var header = new Panel { Dock = DockStyle.Top, Height = 104, BackColor = Color.FromArgb(32, 52, 86) };
+        var brand = new Panel
+        {
+            Location = new Point(24, 22),
+            Size = new Size(52, 52),
+            BackColor = Color.FromArgb(48, 109, 190)
+        };
+        var brandMark = new Label
+        {
+            Text = "ER",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI Semibold", 14F)
+        };
+        brand.Controls.Add(brandMark);
+
+        var title = new Label { Text = "Expense Receipt Sender", Font = new Font("Segoe UI Semibold", 18F), ForeColor = Color.White, Location = new Point(88, 20), AutoSize = true };
+        var subtitle = new Label { Text = "OneDrive → Outlook → Oracle", Font = new Font("Segoe UI", 9F), ForeColor = Color.FromArgb(190, 205, 228), Location = new Point(90, 57), AutoSize = true };
+
+        _headerStatus.Text = "Monitoring active";
+        _headerStatus.Font = new Font("Segoe UI Semibold", 9F);
+        _headerStatus.ForeColor = Color.FromArgb(207, 243, 219);
+        _headerStatus.BackColor = Color.FromArgb(57, 95, 74);
+        _headerStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _headerStatus.Width = 150;
+        _headerStatus.Height = 34;
+        _headerStatus.TextAlign = ContentAlignment.MiddleCenter;
+        _headerStatus.Location = new Point(header.Width - _headerStatus.Width - 24, 35);
+
+        header.Resize += (_, _) => _headerStatus.Location = new Point(header.Width - _headerStatus.Width - 24, 35);
+        header.Controls.Add(brand);
         header.Controls.Add(title);
         header.Controls.Add(subtitle);
+        header.Controls.Add(_headerStatus);
 
         var content = new TableLayoutPanel
         {
@@ -241,9 +273,10 @@ public sealed class MainForm : Form
             Padding = new Padding(12, 10, 12, 12)
         };
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var statusCard = new Panel
@@ -287,6 +320,35 @@ public sealed class MainForm : Form
         _activity.Font = new Font("Consolas", 8.5F);
         _activity.AppendText("Ready. Automated activity will appear here.");
 
+        _pendingFiles.Dock = DockStyle.Fill;
+        _pendingFiles.BorderStyle = BorderStyle.None;
+        _pendingFiles.View = View.Details;
+        _pendingFiles.FullRowSelect = true;
+        _pendingFiles.HeaderStyle = ColumnHeaderStyle.None;
+        _pendingFiles.BackColor = Color.White;
+        _pendingFiles.Columns.Add("Receipt", 220);
+        _pendingFiles.Columns.Add("Size", 80);
+        _pendingFiles.Columns.Add("Modified", 110);
+
+        var queueContainer = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            RowCount = 2,
+            BackColor = Color.White,
+            Padding = new Padding(10)
+        };
+        queueContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        queueContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        queueContainer.Controls.Add(new Label
+        {
+            Text = "PENDING RECEIPTS",
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI Semibold", 8.5F),
+            ForeColor = Color.FromArgb(91, 103, 116),
+            TextAlign = ContentAlignment.MiddleLeft
+        }, 0, 0);
+        queueContainer.Controls.Add(_pendingFiles, 0, 1);
+
         var activityContainer = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -310,7 +372,8 @@ public sealed class MainForm : Form
         activityContainer.Controls.Add(_activity, 0, 1);
         layout.Controls.Add(statusCard, 0, 0);
         layout.Controls.Add(_lastScan, 0, 1);
-        layout.Controls.Add(activityContainer, 0, 2);
+        layout.Controls.Add(queueContainer, 0, 2);
+        layout.Controls.Add(activityContainer, 0, 3);
         box.Controls.Add(layout);
         return box;
     }
@@ -502,6 +565,9 @@ public sealed class MainForm : Form
     {
         _status.Text = _monitor.Checked ? "●  Monitoring is active" : "●  Monitoring is paused";
         _status.ForeColor = _monitor.Checked ? Color.FromArgb(45, 115, 70) : Color.FromArgb(157, 115, 31);
+        _headerStatus.Text = _monitor.Checked ? "Monitoring active" : "Monitoring paused";
+        _headerStatus.ForeColor = _monitor.Checked ? Color.FromArgb(207, 243, 219) : Color.FromArgb(255, 232, 188);
+        _headerStatus.BackColor = _monitor.Checked ? Color.FromArgb(57, 95, 74) : Color.FromArgb(118, 91, 43);
         _pauseMenuItem.Text = _monitor.Checked ? "Pause monitoring" : "Resume monitoring";
         _trayIcon.Text = _monitor.Checked
             ? "Expense Receipt Sender — Monitoring"
@@ -525,17 +591,39 @@ public sealed class MainForm : Form
     {
         try
         {
-            var count = Directory.Exists(_configuration.SourceDirectory)
-                ? Directory.EnumerateFiles(_configuration.SourceDirectory, "*", SearchOption.TopDirectoryOnly).Count()
-                : 0;
-            _pendingCount.Text = $"{count} pending";
+            var files = Directory.Exists(_configuration.SourceDirectory)
+                ? Directory.EnumerateFiles(_configuration.SourceDirectory, "*", SearchOption.TopDirectoryOnly)
+                    .Select(path => new FileInfo(path))
+                    .OrderByDescending(file => file.LastWriteTime)
+                    .ToArray()
+                : Array.Empty<FileInfo>();
+
+            _pendingCount.Text = $"{files.Length} pending";
+            _pendingFiles.BeginUpdate();
+            _pendingFiles.Items.Clear();
+            foreach (var file in files.Take(12))
+            {
+                var item = new ListViewItem(file.Name);
+                item.SubItems.Add(FormatFileSize(file.Length));
+                item.SubItems.Add(file.LastWriteTime.ToString("MMM d, h:mm tt"));
+                _pendingFiles.Items.Add(item);
+            }
+            _pendingFiles.EndUpdate();
         }
         catch
         {
             _pendingCount.Text = "Queue unavailable";
+            _pendingFiles.Items.Clear();
         }
 
         _nextScanAt = DateTime.Now.AddSeconds(_configuration.ScanIntervalSeconds);
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} KB";
+        return $"{bytes / 1024.0 / 1024.0:0.1} MB";
     }
 
     private void UpdateCountdown()
