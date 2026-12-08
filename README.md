@@ -153,6 +153,13 @@ Selecting **Save Settings** immediately:
 
 Closing the window keeps the monitor running in the system tray. Use the tray menu to restore or exit.
 
+## Instant Receipt Flow
+
+- The application watches the source folder and starts a send shortly after a receipt appears, instead of waiting for the next timed scan.
+- It briefly waits for OneDrive downloads to settle, preventing partially copied files from being sent.
+- Receipt files can be dragged directly onto the application window; they are copied to the configured source folder and sent automatically when monitoring is enabled.
+- The queue and recent activity remain visible while the app runs in the system tray.
+
 ## Run Tests
 
 Run the test project:
@@ -240,4 +247,4 @@ Before processing production receipts:
 7. Change to the production recipient after the test succeeds.
 
 # Improvement prompt
-Look at the application GUI and architecture first. Then innovate: think about the user experience and think outside the box. Make bold choices that improves the user experience or the look and feel that will make the end user delighted. Use any tool at your disposal or ask me to include a new tool or architecture update. You must ship a change.
+Look at the application GUI and architecture first. Then innovate: think about the user experience and think outside the box. Make bold choices that improves the user experience, further automates manual work, or the look and feel that will make the end user delighted. Use any tool at your disposal or ask me to include a new tool or architecture update. You must ship a change.

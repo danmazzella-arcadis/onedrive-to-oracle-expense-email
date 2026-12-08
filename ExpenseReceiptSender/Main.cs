@@ -26,8 +26,12 @@ public sealed class MainForm : Form
     private readonly AppConfiguration _configuration;
     private readonly System.Windows.Forms.Timer _scanTimer;
     private readonly System.Windows.Forms.Timer _countdownTimer;
+    private readonly System.Windows.Forms.Timer _settleTimer;
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
+    private FileSystemWatcher? _sourceWatcher;
+    private readonly HashSet<string> _observedFiles = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly ToolStripMenuItem _pauseMenuItem;
     private readonly TextBox _sourceText = new();
     private readonly TextBox _sentText = new();
@@ -49,11 +53,14 @@ public sealed class MainForm : Form
     private readonly Button _minimizeToTray = new();
     private DateTime _nextScanAt;
     private bool _allowClose;
+    private bool _scanInProgress;
 
     public MainForm()
     {
         _configuration = AppConfiguration.Load();
         Text = "Expense Receipt Sender";
+        AllowDrop = true;
+
         ClientSize = new Size(980, 680);
         MinimumSize = new Size(860, 620);
         StartPosition = FormStartPosition.CenterScreen;
@@ -69,6 +76,9 @@ public sealed class MainForm : Form
 
         _countdownTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         _countdownTimer.Tick += (_, _) => UpdateCountdown();
+
+        _settleTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _settleTimer.Tick += async (_, _) => await SettlePendingFilesAsync();
 
         _trayMenu = new ContextMenuStrip();
         _trayMenu.Items.Add("Show configuration", null, (_, _) => RestoreWindow());
@@ -88,6 +98,8 @@ public sealed class MainForm : Form
         _trayIcon.DoubleClick += (_, _) => RestoreWindow();
 
         BuildInterface();
+        DragEnter += MainForm_DragEnter;
+        DragDrop += MainForm_DragDrop;
         Resize += (_, _) =>
         {
             if (WindowState == FormWindowState.Minimized) HideToTray(showNotification: false);
@@ -112,6 +124,7 @@ public sealed class MainForm : Form
 
         _countdownTimer.Start();
         _scanTimer.Start();
+        StartSourceWatcher();
         UpdatePendingCount();
         UpdateCountdown();
     }
@@ -448,6 +461,12 @@ public sealed class MainForm : Form
         _monitor.CheckedChanged += (_, _) => UpdateMonitoringState();
         UpdateMonitoringState();
         UpdatePendingCount();
+
+        // Initialize live file watching if the source directory is configured
+        if (Directory.Exists(_configuration.SourceDirectory))
+        {
+            StartSourceWatcher();
+        }
     }
 
     private void SaveConfiguration()
@@ -473,7 +492,12 @@ public sealed class MainForm : Form
             {
                 _scanTimer.Stop();
                 _scanTimer.Start();
+                StartSourceWatcher();
                 _ = RunScanAsync();
+            }
+            else
+            {
+                StopSourceWatcher();
             }
         }
         catch (Exception ex)
@@ -484,7 +508,8 @@ public sealed class MainForm : Form
 
     private async Task RunScanAsync()
     {
-        if (!_sendNow.Enabled) return;
+        if (_scanInProgress) return;
+        _scanInProgress = true;
         _sendNow.Enabled = false;
         _status.Text = "●  Checking for new files";
         _status.ForeColor = Color.FromArgb(157, 115, 31);
@@ -495,6 +520,7 @@ public sealed class MainForm : Form
             return new OutlookAutomation(_configuration).SendPendingFiles();
         });
 
+        _scanInProgress = false;
         _sendNow.Enabled = true;
         _status.Text = _monitor.Checked ? "●  Monitoring is active" : "●  Monitoring is paused";
         _status.ForeColor = _monitor.Checked ? Color.FromArgb(45, 115, 70) : Color.FromArgb(157, 115, 31);
@@ -507,6 +533,95 @@ public sealed class MainForm : Form
         {
             _trayIcon.ShowBalloonTip(2000, "Receipt sent", "One or more expense receipts were delivered.", ToolTipIcon.Info);
         }
+    }
+
+    private async Task SettlePendingFilesAsync()
+    {
+        _settleTimer.Stop();
+        if (_monitor.Checked) await RunScanAsync();
+    }
+
+    private void StartSourceWatcher()
+    {
+        _sourceWatcher?.Dispose();
+        _sourceWatcher = null;
+
+        if (!_monitor.Checked) return;
+
+        try
+        {
+            Directory.CreateDirectory(_configuration.SourceDirectory);
+            _sourceWatcher = new FileSystemWatcher(_configuration.SourceDirectory)
+            {
+                IncludeSubdirectories = false,
+                EnableRaisingEvents = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime
+            };
+            _sourceWatcher.Created += SourceFileChanged;
+            _sourceWatcher.Renamed += (_, _) => QueueImmediateScan();
+        }
+        catch (Exception ex)
+        {
+            AddActivity($"Live folder watcher unavailable: {ex.Message}");
+        }
+    }
+
+    private void StopSourceWatcher()
+    {
+        if (_sourceWatcher is null) return;
+        _sourceWatcher.EnableRaisingEvents = false;
+        _sourceWatcher.Dispose();
+        _sourceWatcher = null;
+    }
+
+    private void SourceFileChanged(object sender, FileSystemEventArgs e)
+    {
+        if (!_observedFiles.Add(e.FullPath)) return;
+        QueueImmediateScan();
+    }
+
+    private void QueueImmediateScan()
+    {
+        if (InvokeRequired)
+        {
+            BeginInvoke(QueueImmediateScan);
+            return;
+        }
+
+        _settleTimer.Stop();
+        _settleTimer.Start();
+    }
+
+    private void MainForm_DragEnter(object? sender, DragEventArgs e)
+    {
+        if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+            e.Effect = DragDropEffects.Copy;
+    }
+
+    private void MainForm_DragDrop(object? sender, DragEventArgs e)
+    {
+        if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files) return;
+
+        Directory.CreateDirectory(_configuration.SourceDirectory);
+        foreach (var file in files.Where(File.Exists))
+        {
+            var destination = ExpenseFileOperations.GetUniqueDestination(
+                _configuration.SourceDirectory,
+                Path.GetFileName(file));
+
+            try
+            {
+                File.Copy(file, destination, overwrite: false);
+                AddActivity($"Added by drop: {Path.GetFileName(destination)}");
+            }
+            catch (Exception ex)
+            {
+                AddActivity($"Could not add dropped file '{Path.GetFileName(file)}': {ex.Message}");
+            }
+        }
+
+        UpdatePendingCount();
+        QueueImmediateScan();
     }
 
     private void SaveConfigurationForScan()
@@ -539,11 +654,8 @@ public sealed class MainForm : Form
         Hide();
         WindowState = FormWindowState.Normal;
         _trayIcon.Visible = true;
-
         if (showNotification)
-        {
             _trayIcon.ShowBalloonTip(1500, "Expense Receipt Sender", "Running in the system tray.", ToolTipIcon.Info);
-        }
     }
 
     private void RestoreWindow()
@@ -569,9 +681,10 @@ public sealed class MainForm : Form
         _headerStatus.ForeColor = _monitor.Checked ? Color.FromArgb(207, 243, 219) : Color.FromArgb(255, 232, 188);
         _headerStatus.BackColor = _monitor.Checked ? Color.FromArgb(57, 95, 74) : Color.FromArgb(118, 91, 43);
         _pauseMenuItem.Text = _monitor.Checked ? "Pause monitoring" : "Resume monitoring";
-        _trayIcon.Text = _monitor.Checked
-            ? "Expense Receipt Sender — Monitoring"
-            : "Expense Receipt Sender — Paused";
+        _trayIcon.Text = _monitor.Checked ? "Expense Receipt Sender — Monitoring" : "Expense Receipt Sender — Paused";
+
+        if (_monitor.Checked) StartSourceWatcher();
+        else StopSourceWatcher();
     }
 
     private void ToggleMonitoringFromTray()
@@ -580,11 +693,7 @@ public sealed class MainForm : Form
         if (_monitor.Checked) _scanTimer.Start();
         else _scanTimer.Stop();
         SaveConfiguration();
-        _trayIcon.ShowBalloonTip(
-            1500,
-            "Expense Receipt Sender",
-            _monitor.Checked ? "Monitoring resumed." : "Monitoring paused.",
-            ToolTipIcon.Info);
+        _trayIcon.ShowBalloonTip(1500, "Expense Receipt Sender", _monitor.Checked ? "Monitoring resumed." : "Monitoring paused.", ToolTipIcon.Info);
     }
 
     private void UpdatePendingCount()
@@ -593,9 +702,7 @@ public sealed class MainForm : Form
         {
             var files = Directory.Exists(_configuration.SourceDirectory)
                 ? Directory.EnumerateFiles(_configuration.SourceDirectory, "*", SearchOption.TopDirectoryOnly)
-                    .Select(path => new FileInfo(path))
-                    .OrderByDescending(file => file.LastWriteTime)
-                    .ToArray()
+                    .Select(path => new FileInfo(path)).OrderByDescending(file => file.LastWriteTime).ToArray()
                 : Array.Empty<FileInfo>();
 
             _pendingCount.Text = $"{files.Length} pending";
@@ -615,8 +722,6 @@ public sealed class MainForm : Form
             _pendingCount.Text = "Queue unavailable";
             _pendingFiles.Items.Clear();
         }
-
-        _nextScanAt = DateTime.Now.AddSeconds(_configuration.ScanIntervalSeconds);
     }
 
     private static string FormatFileSize(long bytes)
@@ -629,22 +734,20 @@ public sealed class MainForm : Form
     private void UpdateCountdown()
     {
         var remaining = _nextScanAt - DateTime.Now;
-        if (remaining.TotalSeconds <= 0)
-        {
-            _nextScan.Text = "Scan now";
-            _nextScan.ForeColor = Color.FromArgb(42, 74, 118);
-        }
-        else
-        {
-            _nextScan.Text = $"{remaining.Hours}h {remaining.Minutes}m {remaining.Seconds}s";
-            _nextScan.ForeColor = Color.FromArgb(91, 103, 116);
-        }
+        _nextScan.Text = remaining.TotalSeconds <= 0
+            ? "Scan now"
+            : $"{Math.Max(0, remaining.Hours)}h {remaining.Minutes}m {remaining.Seconds}s";
+        _nextScan.ForeColor = remaining.TotalSeconds <= 0
+            ? Color.FromArgb(42, 74, 118)
+            : Color.FromArgb(91, 103, 116);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            StopSourceWatcher();
+            _settleTimer.Dispose();
             _scanTimer.Dispose();
             _countdownTimer.Dispose();
             _trayIcon.Dispose();
@@ -656,9 +759,7 @@ public sealed class MainForm : Form
     private static Icon LoadApplicationIcon()
     {
         var iconPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
-        return File.Exists(iconPath)
-            ? new Icon(iconPath)
-            : Icon.ExtractAssociatedIcon(Application.ExecutablePath)!;
+        return File.Exists(iconPath) ? new Icon(iconPath) : Icon.ExtractAssociatedIcon(Application.ExecutablePath)!;
     }
 
     private void OpenFolder(string path, string folderName)
